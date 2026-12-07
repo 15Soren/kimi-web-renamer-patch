@@ -1,6 +1,6 @@
 # Kimi Code Web 会话重命名补丁（npm 版）
 
-适用于通过 `npm` 安装的 `@moonshot-ai/kimi-code`（安装目录包含 `dist/main.mjs` 与 `dist-web/index.html`）。
+适用于通过 `npm` 安装的 `@moonshot-ai/kimi-code`（安装目录包含 `dist/main.mjs`，以及新版 `web-dist/index.html` 或旧版 `dist-web/index.html`）。自动跟随 `PATH` 中的 npm 启动器或符号链接，再回退到 `npm root -g`。
 
 在会话标题栏添加无边框重命名按钮，点击后通过同源服务端路由调用 `config.toml` 中配置的模型生成标题并写回。
 

@@ -33,9 +33,9 @@ function main() {
     // 2. 冒烟测试 npm 发行版
     const mockNpmTarget = path.join(tempDir, "mock-npm-kimi");
     fs.mkdirSync(path.join(mockNpmTarget, "dist"), { recursive: true });
-    fs.mkdirSync(path.join(mockNpmTarget, "dist-web"), { recursive: true });
+    fs.mkdirSync(path.join(mockNpmTarget, "web-dist"), { recursive: true });
     fs.writeFileSync(
-      path.join(mockNpmTarget, "dist-web", "index.html"),
+      path.join(mockNpmTarget, "web-dist", "index.html"),
       '<html><head><script src="/boot.js"></script></head><body></body></html>',
       "utf8"
     );

@@ -13,7 +13,7 @@
     "models": "node bin/cli.js models",
     "build:release": "node scripts/build-releases.js",
     "build:release:archive": "node scripts/build-releases.js --archive",
-    "test": "node test/test-mock.js && node test/test-config.js && node test/test-regressions.js && node test/test-observer.js && node test/test-releases.js"
+    "test": "node test/test-mock.js && node test/test-discovery.js && node test/test-config.js && node test/test-regressions.js && node test/test-observer.js && node test/test-releases.js"
   },
   "keywords": [
     "kimi",

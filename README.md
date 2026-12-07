@@ -8,7 +8,7 @@
 
 打完补丁后，会话标题栏会新增一个无边框重命名图标按钮；点击后自动读取对话首条消息，调用本机 `config.toml` 中已配置的模型生成精简标题并写回会话。零第三方依赖，无需 `npm install`，支持一键无损还原。
 
-> **适用范围**：仅适用于通过 `npm` 安装的 `@moonshot-ai/kimi-code`（安装目录包含 `dist/main.mjs` 与 `dist-web/index.html`）。本项目为第三方工具，与 Moonshot AI 无关。
+> **适用范围**：仅适用于通过 `npm` 安装的 `@moonshot-ai/kimi-code`（安装目录包含 `dist/main.mjs`，以及新版 `web-dist/index.html` 或旧版 `dist-web/index.html`）。本项目为第三方工具，与 Moonshot AI 无关。
 
 ---
 
@@ -93,7 +93,9 @@ rename_model = "Local/fast-flash-model"
 | `--config <file>` | 手动指定 `config.toml` 路径 |
 | `-h` / `--help` | 查看命令行帮助 |
 
-**手动指定路径示例**（含空格的路径请用双引号包裹，可执行 `npm root -g` 查看全局 npm 目录）：
+自动发现优先匹配 `PATH` 上有效的 `kimi` 启动器（Windows 的 npm `.cmd` 启动器、WSL/Linux 的符号链接），再尝试 `npm root -g`、自定义 npm 前缀和常见安装位置。Windows 与 WSL 分别使用各自环境中的 npm 安装，不会扫描另一套用户目录。新版 `web-dist` 和旧版 `dist-web` 的注入、状态检查及还原使用同一套目录判断。
+
+**手动指定路径示例**（填 npm 包根目录，而不是 `web-dist`；含空格的路径请用双引号包裹，可执行 `npm root -g` 查看全局 npm 目录）：
 
 ```bash
 node bin/cli.js patch \

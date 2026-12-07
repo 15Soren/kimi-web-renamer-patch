@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
-const { execSync } = require("child_process");
+const { execSync, execFileSync } = require("child_process");
 const {
   findKimiConfigPath,
   resolveRenameModelInfo,
@@ -73,14 +73,26 @@ function removeBackendRoute(content) {
   return content.slice(0, start) + content.slice(end + endMarker.length);
 }
 
-/**
- * 校验指定目录是否包含 npm 安装形态的 kimi-code 核心文件
- */
+function isFile(filePath) {
+  try {
+    return fs.statSync(filePath).isFile();
+  } catch (err) {
+    if (["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP"].includes(err.code)) return false;
+    throw err;
+  }
+}
+
+function getWebAssetsDir(kimiDir) {
+  if (!kimiDir) return null;
+  for (const name of ["web-dist", "dist-web"]) {
+    const dir = path.join(kimiDir, name);
+    if (isFile(path.join(dir, "index.html"))) return dir;
+  }
+  return null;
+}
+
 function isValidKimiDir(dirPath) {
-  if (!dirPath || !fs.existsSync(dirPath)) return false;
-  const mainMjs = path.join(dirPath, "dist", "main.mjs");
-  const indexHtml = path.join(dirPath, "dist-web", "index.html");
-  return fs.existsSync(mainMjs) && fs.existsSync(indexHtml);
+  return !!dirPath && isFile(path.join(dirPath, "dist", "main.mjs")) && !!getWebAssetsDir(dirPath);
 }
 
 /**
@@ -93,67 +105,66 @@ function findKimiCodePath(customPath) {
     throw new Error(`指定的路径不是有效的 npm 安装 kimi-code 目录: ${resolved}`);
   }
 
-  // 1. 尝试从 npm 全局根目录查找
+  const isWin = process.platform === "win32";
+  const packageAt = (root) => path.join(root, "node_modules", "@moonshot-ai", "kimi-code");
+  const packageAtPrefix = (prefix) => packageAt(isWin ? prefix : path.join(prefix, "lib"));
+
+  // 优先匹配 PATH 上实际运行的 kimi，而不是另一个 Node 版本的 npm 全局目录。
+  for (const binPath of findExecutablesInPath("kimi")) {
+    const binDir = path.dirname(binPath);
+    const candidates = [packageAt(binDir)];
+    try {
+      const realDir = path.dirname(fs.realpathSync(binPath));
+      candidates.push(path.resolve(realDir, ".."));
+    } catch (err) {
+      // 继续检查启动器旁的安装目录
+    }
+    if (!isWin) candidates.push(packageAt(path.resolve(binDir, "..", "lib")));
+    const dir = candidates.find(isValidKimiDir);
+    if (dir) return fs.realpathSync(dir);
+  }
+
+  const npmOptions = { encoding: "utf8", timeout: 5000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] };
   try {
-    const npmGlobalRoot = execSync("npm root -g", {
-      encoding: "utf8",
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    if (npmGlobalRoot) {
-      const candidate = path.join(npmGlobalRoot, "@moonshot-ai", "kimi-code");
-      if (isValidKimiDir(candidate)) return candidate;
+    const root = (isWin
+      ? execSync("npm.cmd root -g", npmOptions)
+      : execFileSync("npm", ["root", "-g"], npmOptions)).trim();
+    if (path.isAbsolute(root)) {
+      const dir = path.join(root, "@moonshot-ai", "kimi-code");
+      if (isValidKimiDir(dir)) return fs.realpathSync(dir);
     }
-  } catch (e) {
-    // 忽略并在后续方式中重试
+  } catch (err) {
+    // npm 不可用时仍可从前缀和 Node 所在目录定位
   }
 
-  // 2. 尝试通过 PATH 中的 kimi 定位（纯 Node.js 查找，避免 Windows 弹出控制台窗口）
-  try {
-    for (const binPath of findExecutablesInPath("kimi")) {
-      const binDir = path.dirname(binPath);
-      const candidate1 = path.join(binDir, "node_modules", "@moonshot-ai", "kimi-code");
-      if (isValidKimiDir(candidate1)) return candidate1;
-
-      try {
-        const realBin = fs.realpathSync(binPath);
-        const candidate2 = path.resolve(path.dirname(realBin), "..");
-        if (isValidKimiDir(candidate2)) return candidate2;
-      } catch (e) {
-        // 忽略无法解析的符号链接
-      }
-    }
-  } catch (e) {
-    // 忽略
+  const prefix = process.env.npm_config_prefix || process.env.NPM_CONFIG_PREFIX;
+  const candidates = [];
+  if (prefix && path.isAbsolute(prefix)) candidates.push(packageAtPrefix(prefix));
+  if (isWin) {
+    if (process.env.APPDATA) candidates.push(packageAt(path.join(process.env.APPDATA, "npm")));
+    candidates.push(packageAt(path.dirname(process.execPath)));
+  } else {
+    candidates.push(
+      packageAtPrefix(path.resolve(path.dirname(process.execPath), "..")),
+      packageAtPrefix(path.join(os.homedir(), ".local")),
+      packageAtPrefix("/usr/local"),
+      packageAtPrefix("/usr")
+    );
   }
-
-  // 3. 常见系统候选路径
-  const homedir = os.homedir();
-  const commonCandidates = [
-    path.join(process.env.APPDATA || "", "npm", "node_modules", "@moonshot-ai", "kimi-code"),
-    "C:\\Program Files\\nodejs\\node_modules\\@moonshot-ai\\kimi-code",
-    "/usr/local/lib/node_modules/@moonshot-ai/kimi-code",
-    "/usr/lib/node_modules/@moonshot-ai/kimi-code",
-    path.join(homedir, ".nvm", "versions", "node", process.version, "lib", "node_modules", "@moonshot-ai", "kimi-code"),
-  ];
-
-  for (const candidate of commonCandidates) {
-    if (candidate && isValidKimiDir(candidate)) {
-      return candidate;
-    }
-  }
-
-  return null;
+  const dir = candidates.find(isValidKimiDir);
+  return dir ? fs.realpathSync(dir) : null;
 }
 
 /**
  * 检查当前 npm 模式补丁状态
  */
 function checkStatus(kimiDir) {
+  const webDir = getWebAssetsDir(kimiDir);
+  if (!webDir) throw new Error("目标目录缺少 web-dist/index.html 或 dist-web/index.html");
   const mainMjs = path.join(kimiDir, "dist", "main.mjs");
-  const indexHtml = path.join(kimiDir, "dist-web", "index.html");
-  const renamerJs = path.join(kimiDir, "dist-web", "kimi-renamer.js");
-  const htmlBak = path.join(kimiDir, "dist-web", "index.html.renamer.bak");
+  const indexHtml = path.join(webDir, "index.html");
+  const renamerJs = path.join(webDir, "kimi-renamer.js");
+  const htmlBak = path.join(webDir, "index.html.renamer.bak");
   const mainBak = path.join(kimiDir, "dist", "main.mjs.renamer.bak");
 
   const isRenamerJsPresent = fs.existsSync(renamerJs);
@@ -181,7 +192,8 @@ function checkStatus(kimiDir) {
  * 应用 npm 模式补丁（前端脚本 + 服务端同源代理路由）
  */
 function applyPatch(kimiDir, options = {}) {
-  const distWebDir = path.join(kimiDir, "dist-web");
+  const distWebDir = getWebAssetsDir(kimiDir);
+  if (!distWebDir) throw new Error("目标目录缺少 web-dist/index.html 或 dist-web/index.html");
   const distDir = path.join(kimiDir, "dist");
   const indexHtml = path.join(distWebDir, "index.html");
   const mainMjs = path.join(distDir, "main.mjs");
@@ -234,7 +246,7 @@ function applyPatch(kimiDir, options = {}) {
   const routeCode = BACKEND_ROUTE_CODE.replace("__SERVER_CONFIG_PLACEHOLDER__", () => serverConfig);
   const patchedMain = mainContent.replace(ROUTE_HOOK_TARGET, () => `${ROUTE_HOOK_TARGET}\n${routeCode}`);
 
-  // 1. 生成并写入 dist-web/kimi-renamer.js
+  // 1. 生成并写入 Web 脚本
   const templatePath = path.join(__dirname, "template", "kimi-renamer.js");
   const finalScriptContent = fs.readFileSync(templatePath, "utf8");
   if (!fs.existsSync(htmlBak) || (!htmlContent.includes(SCRIPT_INJECTION) && fs.readFileSync(htmlBak, "utf8") !== htmlContent)) {
@@ -246,14 +258,14 @@ function applyPatch(kimiDir, options = {}) {
   }
   fs.writeFileSync(renamerJs, finalScriptContent, "utf8");
 
-  // 复制 Kimi.ico 图标到 dist-web
+  // 复制重命名图标到 Web 资源目录
   const iconSource = path.join(__dirname, "assets", "Kimi.ico");
   const iconTarget = path.join(distWebDir, "kimi-renamer.ico");
   if (fs.existsSync(iconSource)) {
     fs.copyFileSync(iconSource, iconTarget);
   }
 
-  // 2. 修改 dist-web/index.html
+  // 2. 修改 Web 入口 HTML
   if (!htmlContent.includes(SCRIPT_INJECTION)) {
     const eol = htmlContent.includes("\r\n") ? "\r\n" : "\n";
     if (htmlContent.includes('<script src="/boot.js"></script>')) {
@@ -284,7 +296,8 @@ function removeScriptInjection(content) {
  * 还原 npm 模式官方原版
  */
 function restorePatch(kimiDir) {
-  const distWebDir = path.join(kimiDir, "dist-web");
+  const distWebDir = getWebAssetsDir(kimiDir);
+  if (!distWebDir) throw new Error("目标目录缺少 web-dist/index.html 或 dist-web/index.html");
   const distDir = path.join(kimiDir, "dist");
   const indexHtml = path.join(distWebDir, "index.html");
   const mainMjs = path.join(distDir, "main.mjs");
@@ -349,6 +362,7 @@ module.exports = {
   BACKEND_ROUTE_MARKER,
   BACKEND_ROUTE_END,
   isValidKimiDir,
+  getWebAssetsDir,
   findKimiCodePath,
   checkStatus,
   applyPatch,
